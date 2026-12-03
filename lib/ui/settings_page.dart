@@ -9,15 +9,42 @@ import '../providers/app_provider.dart';
 import 'glyphs.dart';
 import 'widgets.dart';
 
-class SettingsPage extends ConsumerWidget {
+class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends ConsumerState<SettingsPage> {
+  bool _checkingUpdate = false;
+
+  Future<void> _handleCheckUpdate() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final res = await ref.read(appProvider.notifier).checkUpdate();
+      if (res.hasUpdate) {
+        await Clipboard.setData(ClipboardData(text: res.downloadUrl));
+      }
+      if (mounted) {
+        BannerHost.maybeOf(context)?.show(
+          res.message,
+          level: res.hasUpdate ? BannerLevel.success : BannerLevel.info,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(appProvider);
     final notifier = ref.read(appProvider.notifier);
     final colors = context.colorScheme;
     final appearance = state.appearance;
+    final isDemo = state.demo;
 
     return PrismScaffold(
       bar: prismBar(title: const Text('我的')),
@@ -39,7 +66,7 @@ class SettingsPage extends ConsumerWidget {
                 child: ListRow(
                   title: Text(state.username.isEmpty ? '未登录' : state.username),
                   subtitle: Text(
-                    '${state.campus.label}${state.demo ? " · 演示模式" : ""} · 第 ${state.currentWeek}/${state.activeTerm.totalWeeks} 周',
+                    '${state.campus.label}${isDemo ? " · 演示模式" : ""} · 第 ${state.currentWeek}/${state.activeTerm.totalWeeks} 周',
                   ),
                   trailing: OutlinedButton(
                     onPressed: () => notifier.logout(),
@@ -49,7 +76,7 @@ class SettingsPage extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
 
-              // Clean Prism UI Appearance (Azure locked, Liquid Glass always ON)
+              // Appearance (Dark default, Azure locked, Liquid Glass always ON)
               const InfoHeader(info: Info(label: '外观', glyph: KebiaoGlyphs.sun)),
               Card(
                 radius: AppCorner.xl,
@@ -60,9 +87,9 @@ class SettingsPage extends ConsumerWidget {
                   children: [
                     SegmentedControl<ThemeMode>(
                       segments: const [
-                        (ThemeMode.system, '跟随系统'),
-                        (ThemeMode.light, '浅色'),
                         (ThemeMode.dark, '深色'),
+                        (ThemeMode.light, '浅色'),
+                        (ThemeMode.system, '跟随系统'),
                       ],
                       value: appearance.themeMode,
                       onChanged: (m) =>
@@ -85,12 +112,108 @@ class SettingsPage extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
 
+              // Reminders & Native Alarms (OFF by default, force disabled in demo mode)
+              InfoHeader(
+                info: const Info(label: '上课提醒与闹钟', glyph: KebiaoGlyphs.bell),
+                actions: [
+                  if (!isDemo)
+                    TextButton(
+                      onPressed: () async {
+                        await notifier.sendTestNotification(isWake: false);
+                        if (context.mounted) {
+                          BannerHost.maybeOf(context)?.show(
+                            '已发送测试通知，请查看状态栏',
+                            level: BannerLevel.info,
+                          );
+                        }
+                      },
+                      child: const Text('测试提醒'),
+                    ),
+                ],
+              ),
+              Card(
+                radius: AppCorner.xl,
+                inert: true,
+                child: Column(
+                  children: [
+                    ListRow(
+                      title: const Text('早课叫醒闹钟'),
+                      subtitle: Text(
+                        isDemo
+                            ? '演示账号下强制关闭，登录真实账号后可开启'
+                            : (state.reminders.wakeEnabled
+                                ? (state.nextWakeDesc.isNotEmpty
+                                    ? '下次：${state.nextWakeDesc}'
+                                    : '已开启 · 上午首节课前 ${state.reminders.wakeLeadMinutes} 分钟')
+                                : '默认关闭 · 点击手动开启'),
+                      ),
+                      trailing: Switch(
+                        value: !isDemo && state.reminders.wakeEnabled,
+                        onChanged: isDemo
+                            ? null
+                            : (v) async {
+                                await notifier.updateReminders(
+                                  state.reminders.copyWith(wakeEnabled: v),
+                                );
+                                if (context.mounted) {
+                                  BannerHost.maybeOf(context)?.show(
+                                    v ? '已开启早课叫醒闹钟' : '已关闭早课叫醒闹钟',
+                                    level: BannerLevel.info,
+                                  );
+                                }
+                              },
+                      ),
+                    ),
+                    ListRow(
+                      title: const Text('课前提醒通知'),
+                      subtitle: Text(
+                        isDemo
+                            ? '演示账号下强制关闭，登录真实账号后可开启'
+                            : (state.reminders.remindEnabled
+                                ? (state.nextRemindDesc.isNotEmpty
+                                    ? '下次：${state.nextRemindDesc}'
+                                    : '已开启 · 课前 ${state.reminders.remindLeadMinutes} 分钟推送')
+                                : '默认关闭 · 点击手动开启'),
+                      ),
+                      trailing: Switch(
+                        value: !isDemo && state.reminders.remindEnabled,
+                        onChanged: isDemo
+                            ? null
+                            : (v) async {
+                                await notifier.updateReminders(
+                                  state.reminders.copyWith(remindEnabled: v),
+                                );
+                                if (context.mounted) {
+                                  BannerHost.maybeOf(context)?.show(
+                                    v ? '已开启课前提醒通知' : '已关闭课前提醒通知',
+                                    level: BannerLevel.info,
+                                  );
+                                }
+                              },
+                      ),
+                    ),
+                    if (!isDemo && state.reminders.remindEnabled)
+                      ListRow(
+                        title: const Text('每节课前都提醒'),
+                        subtitle: const Text('关闭时仅提醒下午第一节课'),
+                        trailing: Switch(
+                          value: state.reminders.remindAllClasses,
+                          onChanged: (v) => notifier.updateReminders(
+                            state.reminders.copyWith(remindAllClasses: v),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+
               // Multi-Term Manager
               InfoHeader(
                 info: const Info(label: '多学期管理', glyph: KebiaoGlyphs.calendar),
                 actions: [
                   TextButton(
-                    onPressed: () => _openAddTermSheet(context, ref),
+                    onPressed: () => _openAddTermSheet(context),
                     child: const Text('新建学期'),
                   ),
                 ],
@@ -127,66 +250,71 @@ class SettingsPage extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
 
-              // Reminders
-              const InfoHeader(info: Info(label: '上课提醒与闹钟', glyph: KebiaoGlyphs.bell)),
+              // About, Repo URL, Update Checker & Diagnostics
+              const InfoHeader(info: Info(label: '关于与更新', glyph: KebiaoGlyphs.sparkles)),
               Card(
                 radius: AppCorner.xl,
                 inert: true,
                 child: Column(
                   children: [
-                    ListRow(
-                      title: const Text('早课叫醒闹钟'),
-                      subtitle: Text('上午第一节课前 ${state.reminders.wakeLeadMinutes} 分钟'),
-                      trailing: Switch(
-                        value: state.reminders.wakeEnabled,
-                        onChanged: (v) =>
-                            notifier.updateReminders(state.reminders.copyWith(wakeEnabled: v)),
+                    Card(
+                      fill: Colors.transparent,
+                      onPressed: () {
+                        Clipboard.setData(const ClipboardData(text: kRepoUrl));
+                        BannerHost.maybeOf(context)?.show(
+                          '已复制项目地址：$kRepoUrl',
+                          level: BannerLevel.info,
+                        );
+                      },
+                      child: ListRow(
+                        title: const Text('项目地址'),
+                        subtitle: Text(
+                          'github.com/Inkyiyo/keda-kebiao',
+                          style: AppTextStyle.caption1
+                              .of(bodyCtx)
+                              .copyWith(color: colors.primary),
+                        ),
+                        trailing: const GlyphIcon(Glyphs.chevronForward, size: 18),
                       ),
                     ),
-                    ListRow(
-                      title: const Text('课前提醒通知'),
-                      subtitle: Text('提前 ${state.reminders.remindLeadMinutes} 分钟推送'),
-                      trailing: Switch(
-                        value: state.reminders.remindEnabled,
-                        onChanged: (v) =>
-                            notifier.updateReminders(state.reminders.copyWith(remindEnabled: v)),
-                      ),
-                    ),
-                    ListRow(
-                      title: const Text('每节课前都提醒'),
-                      subtitle: const Text('关闭时仅提醒下午第一节课'),
-                      trailing: Switch(
-                        value: state.reminders.remindAllClasses,
-                        onChanged: (v) => notifier.updateReminders(
-                          state.reminders.copyWith(remindAllClasses: v),
+                    Card(
+                      fill: Colors.transparent,
+                      onPressed: _checkingUpdate ? null : _handleCheckUpdate,
+                      child: ListRow(
+                        title: const Text('检查更新'),
+                        subtitle: Text(
+                          _checkingUpdate ? '正在检查 GitHub Release…' : '当前版本 v$kAppVersion',
+                        ),
+                        trailing: Text(
+                          _checkingUpdate ? '检查中' : '检测',
+                          style: AppTextStyle.caption1
+                              .of(bodyCtx, emphasized: true)
+                              .copyWith(color: colors.primary),
                         ),
                       ),
                     ),
+                    Card(
+                      fill: Colors.transparent,
+                      onPressed: () {
+                        final logText = notifier.diag.format();
+                        Clipboard.setData(ClipboardData(text: logText));
+                        BannerHost.maybeOf(context)?.show(
+                          '脱敏诊断日志已复制到剪贴板',
+                          level: BannerLevel.info,
+                        );
+                      },
+                      child: ListRow(
+                        title: const Text('复制脱敏诊断日志'),
+                        subtitle: Text(
+                          '密码、token 与学号后 6 位自动打码',
+                          style: AppTextStyle.caption1
+                              .of(bodyCtx)
+                              .copyWith(color: colors.onSurfaceVariant),
+                        ),
+                        trailing: const GlyphIcon(Glyphs.chevronForward, size: 18),
+                      ),
+                    ),
                   ],
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // Diagnostics
-              Card(
-                radius: AppCorner.xl,
-                onPressed: () {
-                  final logText = notifier.diag.format();
-                  Clipboard.setData(ClipboardData(text: logText));
-                  BannerHost.maybeOf(context)?.show(
-                    '脱敏诊断日志已复制到剪贴板',
-                    level: BannerLevel.info,
-                  );
-                },
-                child: ListRow(
-                  title: const Text('复制脱敏诊断日志'),
-                  subtitle: Text(
-                    '密码、token 与学号后 6 位自动打码',
-                    style: AppTextStyle.caption1
-                        .of(bodyCtx)
-                        .copyWith(color: colors.onSurfaceVariant),
-                  ),
-                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 18),
                 ),
               ),
             ],
@@ -196,7 +324,7 @@ class SettingsPage extends ConsumerWidget {
     );
   }
 
-  void _openAddTermSheet(BuildContext context, WidgetRef ref) {
+  void _openAddTermSheet(BuildContext context) {
     final nameCtrl = TextEditingController(text: '2026-2027 第二学期');
     final startCtrl = TextEditingController(text: getDemoTermStart());
 

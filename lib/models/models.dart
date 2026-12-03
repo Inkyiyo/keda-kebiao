@@ -302,9 +302,9 @@ class TermProfile {
 
 class ReminderSettings {
   const ReminderSettings({
-    this.wakeEnabled = true,
+    this.wakeEnabled = false,
     this.wakeLeadMinutes = 55,
-    this.remindEnabled = true,
+    this.remindEnabled = false,
     this.remindLeadMinutes = 30,
     this.remindAllClasses = false,
   });
@@ -340,9 +340,9 @@ class ReminderSettings {
 
   factory ReminderSettings.fromJson(Map<String, dynamic> json) =>
       ReminderSettings(
-        wakeEnabled: json['wakeEnabled'] as bool? ?? true,
+        wakeEnabled: json['wakeEnabled'] as bool? ?? false,
         wakeLeadMinutes: (json['wakeLeadMinutes'] as num?)?.toInt() ?? 55,
-        remindEnabled: json['remindEnabled'] as bool? ?? true,
+        remindEnabled: json['remindEnabled'] as bool? ?? false,
         remindLeadMinutes: (json['remindLeadMinutes'] as num?)?.toInt() ?? 30,
         remindAllClasses: json['remindAllClasses'] as bool? ?? false,
       );
@@ -350,7 +350,7 @@ class ReminderSettings {
 
 class PrismAppearance {
   const PrismAppearance({
-    this.themeMode = ThemeMode.system,
+    this.themeMode = ThemeMode.dark,
     this.colorStyle = ColorStyle.vivid,
     this.seedColor = const Color(0xFF007AFF),
     this.liquidGlass = true,

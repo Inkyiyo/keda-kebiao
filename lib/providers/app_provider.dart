@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,10 @@ import '../core/schedule_engine.dart';
 import '../models/models.dart';
 
 const Color kAzureSeed = Color(0xFF007AFF);
+const String kAppVersion = '2.0.3';
+const String kRepoUrl = 'https://github.com/Inkyiyo/keda-kebiao';
+const String kReleaseApkUrl =
+    'https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.0-prism/keda-kebiao-v2.0.0-prism.apk';
 
 class AppState {
   const AppState({
@@ -29,7 +34,10 @@ class AppState {
     this.terms = const [],
     this.overlays = const [],
     this.reminders = const ReminderSettings(),
+    this.nextWakeDesc = '',
+    this.nextRemindDesc = '',
     this.appearance = const PrismAppearance(
+      themeMode: ThemeMode.dark,
       seedColor: kAzureSeed,
       liquidGlass: true,
     ),
@@ -52,6 +60,8 @@ class AppState {
   final List<TermProfile> terms;
   final List<CourseOverlay> overlays;
   final ReminderSettings reminders;
+  final String nextWakeDesc;
+  final String nextRemindDesc;
   final PrismAppearance appearance;
   final int selectedWeek;
   final WeekSchedule? currentSchedule;
@@ -85,6 +95,8 @@ class AppState {
     List<TermProfile>? terms,
     List<CourseOverlay>? overlays,
     ReminderSettings? reminders,
+    String? nextWakeDesc,
+    String? nextRemindDesc,
     PrismAppearance? appearance,
     int? selectedWeek,
     WeekSchedule? currentSchedule,
@@ -106,6 +118,8 @@ class AppState {
         terms: terms ?? this.terms,
         overlays: overlays ?? this.overlays,
         reminders: reminders ?? this.reminders,
+        nextWakeDesc: nextWakeDesc ?? this.nextWakeDesc,
+        nextRemindDesc: nextRemindDesc ?? this.nextRemindDesc,
         appearance: appearance ?? this.appearance,
         selectedWeek: selectedWeek ?? this.selectedWeek,
         currentSchedule: currentSchedule ?? this.currentSchedule,
@@ -126,6 +140,7 @@ class AppNotifier extends StateNotifier<AppState> {
   static const _kStateKey = 'kebiao_flutter_state_v2';
   static const _kWidgetSnapshotKey = 'widget_snapshot';
   static const _widgetChannel = MethodChannel('cn.kebiao/widgets');
+  static const _alarmChannel = MethodChannel('cn.kebiao/alarms');
 
   Future<void> _bootstrap() async {
     try {
@@ -157,7 +172,7 @@ class AppNotifier extends StateNotifier<AppState> {
         final token = json['token'] as String? ?? '';
         final themeMode = ThemeMode.values.firstWhere(
           (e) => e.name == json['themeMode'],
-          orElse: () => ThemeMode.system,
+          orElse: () => ThemeMode.dark,
         );
         final colorStyle = ColorStyle.values.firstWhere(
           (e) => e.name == json['colorStyle'],
@@ -322,15 +337,28 @@ class AppNotifier extends StateNotifier<AppState> {
       _kWidgetSnapshotKey,
       jsonEncode({
         'loggedIn': state.loggedIn,
+        'demo': state.demo,
         'week': state.currentWeek,
+        'reminders': (state.demo
+                ? state.reminders.copyWith(wakeEnabled: false, remindEnabled: false)
+                : state.reminders)
+            .toJson(),
         'days': daysMap,
       }),
     );
     try {
       await _widgetChannel.invokeMethod<void>('refresh');
-    } catch (_) {
-      // Non-Android platforms ignore MethodChannel
-    }
+    } catch (_) {}
+    try {
+      final res = await _alarmChannel.invokeMethod<Map<dynamic, dynamic>>('reschedule');
+      if (res != null && mounted) {
+        final nw = '${res['nextWake'] ?? ''}';
+        final nr = '${res['nextRemind'] ?? ''}';
+        if (nw != state.nextWakeDesc || nr != state.nextRemindDesc) {
+          state = state.copyWith(nextWakeDesc: nw, nextRemindDesc: nr);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> enterDemo() async {
@@ -348,6 +376,10 @@ class AppNotifier extends StateNotifier<AppState> {
       demo: true,
       username: '演示账号',
       terms: nextTerms.isEmpty ? [term] : nextTerms,
+      // Force disable wake alarm and reminders in demo mode
+      reminders: state.reminders.copyWith(wakeEnabled: false, remindEnabled: false),
+      nextWakeDesc: '',
+      nextRemindDesc: '',
       selectedWeek: 12,
       currentSchedule: demoSched,
       scannedWeeks: 20,
@@ -583,8 +615,71 @@ class AppNotifier extends StateNotifier<AppState> {
   }
 
   Future<void> updateReminders(ReminderSettings next) async {
+    if (state.demo) {
+      state = state.copyWith(
+        reminders: next.copyWith(wakeEnabled: false, remindEnabled: false),
+        nextWakeDesc: '',
+        nextRemindDesc: '',
+      );
+      await _persist();
+      return;
+    }
+    if (next.wakeEnabled || next.remindEnabled) {
+      try {
+        await _alarmChannel.invokeMethod<bool>('requestPermission');
+      } catch (_) {}
+    }
     state = state.copyWith(reminders: next);
     await _persist();
+  }
+
+  Future<void> sendTestNotification({bool isWake = false}) async {
+    try {
+      await _alarmChannel.invokeMethod<bool>('testRemind', {'isWake': isWake});
+    } catch (_) {}
+  }
+
+  Future<({bool hasUpdate, String message, String downloadUrl})> checkUpdate() async {
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('https://api.github.com/repos/Inkyiyo/keda-kebiao/releases/tags/v2.0.0-prism'),
+            headers: const {'Accept': 'application/vnd.github+json'},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final assets = data['assets'] as List<dynamic>? ?? [];
+        String? updatedAt;
+        String downloadUrl = kReleaseApkUrl;
+        for (final a in assets) {
+          if (a is Map && '${a['name']}'.endsWith('.apk')) {
+            updatedAt = '${a['updated_at'] ?? ''}';
+            downloadUrl = '${a['browser_download_url'] ?? kReleaseApkUrl}';
+            break;
+          }
+        }
+        final dateHint = updatedAt != null && updatedAt.length >= 10
+            ? updatedAt.substring(0, 10)
+            : '最新';
+        return (
+          hasUpdate: true,
+          message: '当前版本 v$kAppVersion · 云端构建日期 $dateHint，已复制最新 APK 下载链接',
+          downloadUrl: downloadUrl,
+        );
+      }
+      return (
+        hasUpdate: false,
+        message: '当前版本 v$kAppVersion（无法读取远端版本，HTTP ${resp.statusCode}）',
+        downloadUrl: kReleaseApkUrl,
+      );
+    } catch (_) {
+      return (
+        hasUpdate: false,
+        message: '检查更新失败，请确认网络畅通后重试',
+        downloadUrl: kReleaseApkUrl,
+      );
+    }
   }
 
   Future<void> updateAppearance(PrismAppearance next) async {

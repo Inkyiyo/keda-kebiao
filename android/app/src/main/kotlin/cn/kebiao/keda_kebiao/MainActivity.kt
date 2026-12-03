@@ -1,6 +1,8 @@
 package cn.kebiao.keda_kebiao
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
@@ -15,12 +17,6 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
     }
 
-    /**
-     * When a new APK is installed over an older build on Android, stale Impeller/SkSL
-     * shader binaries in cacheDir/codeCacheDir can cause a blank grey screen until
-     * app data is cleared. Clearing ONLY cache dirs on APK update fixes this while
-     * preserving the user's SharedPreferences login state & timetable data.
-     */
     private fun clearStaleCachesAfterApkUpdate() {
         try {
             val prefs = getSharedPreferences("kebiao_native_meta", Context.MODE_PRIVATE)
@@ -46,6 +42,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun ensureNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
+        return granted
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cn.kebiao/widgets")
@@ -56,6 +62,32 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 } else {
                     result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cn.kebiao/alarms")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "reschedule" -> {
+                        val map = ClassAlarmScheduler.reschedule(this)
+                        result.success(map)
+                    }
+                    "requestPermission" -> {
+                        result.success(ensureNotificationPermission())
+                    }
+                    "testRemind" -> {
+                        ensureNotificationPermission()
+                        val isWake = call.argument<Boolean>("isWake") ?: false
+                        ClassAlarmScheduler.postNotification(
+                            this,
+                            isWake = isWake,
+                            courseName = if (isWake) "早课叫醒测试" else "上课提醒测试",
+                            location = "通知通道正常",
+                            classTime = "现在"
+                        )
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
                 }
             }
     }

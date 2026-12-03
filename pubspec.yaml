@@ -1,7 +1,7 @@
 name: keda_kebiao
 description: 湖南科技大学移动教务课表 — Flutter + prism_ui 跨平台重构版
 publish_to: 'none'
-version: 2.0.2+3
+version: 2.0.3+4
 
 environment:
   sdk: '>=3.10.0 <4.0.0'
