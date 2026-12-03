@@ -1,0 +1,28 @@
+name: keda_kebiao
+description: 湖南科技大学移动教务课表 — Flutter + prism_ui 跨平台重构版
+publish_to: 'none'
+version: 2.0.0+1
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.47.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  http: ^1.3.0
+  pointycastle: ^3.9.1
+  shared_preferences: ^2.5.2
+  prism_ui:
+    path: plugins/prism_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: false
