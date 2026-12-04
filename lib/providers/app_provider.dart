@@ -13,10 +13,11 @@ import '../core/schedule_engine.dart';
 import '../models/models.dart';
 
 const Color kAzureSeed = Color(0xFF007AFF);
-const String kAppVersion = '2.0.3';
+const String kAppVersion = '2.0.4';
 const String kRepoUrl = 'https://github.com/Inkyiyo/keda-kebiao';
+const String kReleasesUrl = 'https://github.com/Inkyiyo/keda-kebiao/releases';
 const String kReleaseApkUrl =
-    'https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.0-prism/keda-kebiao-v2.0.0-prism.apk';
+    'https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.4-prism/keda-kebiao-v2.0.4-prism.apk';
 
 class AppState {
   const AppState({
@@ -37,7 +38,8 @@ class AppState {
     this.nextWakeDesc = '',
     this.nextRemindDesc = '',
     this.appearance = const PrismAppearance(
-      themeMode: ThemeMode.dark,
+      themeMode: ThemeMode.system,
+      colorStyle: ColorStyle.monochrome,
       seedColor: kAzureSeed,
       liquidGlass: true,
     ),
@@ -172,11 +174,11 @@ class AppNotifier extends StateNotifier<AppState> {
         final token = json['token'] as String? ?? '';
         final themeMode = ThemeMode.values.firstWhere(
           (e) => e.name == json['themeMode'],
-          orElse: () => ThemeMode.dark,
+          orElse: () => ThemeMode.system,
         );
         final colorStyle = ColorStyle.values.firstWhere(
           (e) => e.name == json['colorStyle'],
-          orElse: () => ColorStyle.vivid,
+          orElse: () => ColorStyle.monochrome,
         );
 
         final cachedWeeks = json['weekCache'];
@@ -639,45 +641,89 @@ class AppNotifier extends StateNotifier<AppState> {
     } catch (_) {}
   }
 
-  Future<({bool hasUpdate, String message, String downloadUrl})> checkUpdate() async {
+  Future<String> testSystemAlarm() async {
+    try {
+      final msg = await _alarmChannel.invokeMethod<String>('testSystemAlarm');
+      return msg ?? '已调用系统时钟设置 2 分钟后的测试闹钟';
+    } catch (_) {
+      return '无法调用系统闹钟，请检查系统时钟权限';
+    }
+  }
+
+  Future<bool> openUrl(String url) async {
+    try {
+      final ok = await _alarmChannel.invokeMethod<bool>('openUrl', {'url': url});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static int _compareSemver(String a, String b) {
+    List<int> parse(String s) {
+      final m = RegExp(r'(\d+)\.(\d+)\.(\d+)').firstMatch(s);
+      if (m == null) return const [0, 0, 0];
+      return [
+        int.tryParse(m.group(1) ?? '0') ?? 0,
+        int.tryParse(m.group(2) ?? '0') ?? 0,
+        int.tryParse(m.group(3) ?? '0') ?? 0,
+      ];
+    }
+
+    final pa = parse(a);
+    final pb = parse(b);
+    for (var i = 0; i < 3; i++) {
+      if (pa[i] != pb[i]) return pa[i].compareTo(pb[i]);
+    }
+    return 0;
+  }
+
+  Future<({bool hasUpdate, String message, String targetUrl})> checkUpdate() async {
     try {
       final resp = await http
           .get(
-            Uri.parse('https://api.github.com/repos/Inkyiyo/keda-kebiao/releases/tags/v2.0.0-prism'),
+            Uri.parse('https://api.github.com/repos/Inkyiyo/keda-kebiao/releases?per_page=10'),
             headers: const {'Accept': 'application/vnd.github+json'},
           )
           .timeout(const Duration(seconds: 10));
       if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final assets = data['assets'] as List<dynamic>? ?? [];
-        String? updatedAt;
-        String downloadUrl = kReleaseApkUrl;
-        for (final a in assets) {
-          if (a is Map && '${a['name']}'.endsWith('.apk')) {
-            updatedAt = '${a['updated_at'] ?? ''}';
-            downloadUrl = '${a['browser_download_url'] ?? kReleaseApkUrl}';
-            break;
+        final list = jsonDecode(resp.body);
+        if (list is List && list.isNotEmpty) {
+          Map<String, dynamic>? picked;
+          for (final item in list) {
+            if (item is Map<String, dynamic> &&
+                '${item['tag_name'] ?? ''}'.endsWith('-prism')) {
+              picked = item;
+              break;
+            }
+          }
+          picked ??= list.first is Map<String, dynamic>
+              ? list.first as Map<String, dynamic>
+              : null;
+          if (picked != null) {
+            final tag = '${picked['tag_name'] ?? ''}';
+            final htmlUrl = '${picked['html_url'] ?? kReleasesUrl}';
+            final hasNewer = _compareSemver(tag, kAppVersion) > 0;
+            return (
+              hasUpdate: hasNewer,
+              message: hasNewer
+                  ? '发现新版本 $tag（当前 v$kAppVersion），正在打开发布页'
+                  : '当前已是最新版本 v$kAppVersion，正在打开发布页',
+              targetUrl: htmlUrl,
+            );
           }
         }
-        final dateHint = updatedAt != null && updatedAt.length >= 10
-            ? updatedAt.substring(0, 10)
-            : '最新';
-        return (
-          hasUpdate: true,
-          message: '当前版本 v$kAppVersion · 云端构建日期 $dateHint，已复制最新 APK 下载链接',
-          downloadUrl: downloadUrl,
-        );
       }
       return (
         hasUpdate: false,
-        message: '当前版本 v$kAppVersion（无法读取远端版本，HTTP ${resp.statusCode}）',
-        downloadUrl: kReleaseApkUrl,
+        message: '未能读取远端版本（HTTP ${resp.statusCode}），正在打开发布页',
+        targetUrl: kReleasesUrl,
       );
     } catch (_) {
       return (
         hasUpdate: false,
-        message: '检查更新失败，请确认网络畅通后重试',
-        downloadUrl: kReleaseApkUrl,
+        message: '检查更新失败，正在打开 GitHub 发布页',
+        targetUrl: kReleasesUrl,
       );
     }
   }

@@ -2,7 +2,9 @@ package cn.kebiao.keda_kebiao
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
@@ -15,6 +17,17 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         clearStaleCachesAfterApkUpdate()
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ClassAlarmScheduler.appForeground = true
+        ClassAlarmScheduler.syncSystemWake(this)
+    }
+
+    override fun onPause() {
+        ClassAlarmScheduler.appForeground = false
+        super.onPause()
     }
 
     private fun clearStaleCachesAfterApkUpdate() {
@@ -86,6 +99,27 @@ class MainActivity : FlutterActivity() {
                             classTime = "现在"
                         )
                         result.success(true)
+                    }
+                    "testSystemAlarm" -> {
+                        val msg = ClassAlarmScheduler.testSystemAlarm(this)
+                        result.success(msg)
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        val ok = try {
+                            if (url.isNotEmpty()) {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                true
+                            } else {
+                                false
+                            }
+                        } catch (_: Exception) {
+                            false
+                        }
+                        result.success(ok)
                     }
                     else -> result.notImplemented()
                 }

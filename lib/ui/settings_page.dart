@@ -23,13 +23,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (_checkingUpdate) return;
     setState(() => _checkingUpdate = true);
     try {
-      final res = await ref.read(appProvider.notifier).checkUpdate();
-      if (res.hasUpdate) {
-        await Clipboard.setData(ClipboardData(text: res.downloadUrl));
-      }
+      final notifier = ref.read(appProvider.notifier);
+      final res = await notifier.checkUpdate();
+      final opened = await notifier.openUrl(res.targetUrl);
       if (mounted) {
         BannerHost.maybeOf(context)?.show(
-          res.message,
+          opened ? res.message : '无法打开浏览器，请手动访问 ${res.targetUrl}',
           level: res.hasUpdate ? BannerLevel.success : BannerLevel.info,
         );
       }
@@ -76,7 +75,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               const SizedBox(height: 18),
 
-              // Appearance (Dark default, Azure locked, Liquid Glass always ON)
+              // Appearance (System theme + Monochrome default, Azure locked, Liquid Glass always ON)
               const InfoHeader(info: Info(label: '外观', glyph: KebiaoGlyphs.sun)),
               Card(
                 radius: AppCorner.xl,
@@ -87,9 +86,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   children: [
                     SegmentedControl<ThemeMode>(
                       segments: const [
-                        (ThemeMode.dark, '深色'),
-                        (ThemeMode.light, '浅色'),
                         (ThemeMode.system, '跟随系统'),
+                        (ThemeMode.light, '浅色'),
+                        (ThemeMode.dark, '深色'),
                       ],
                       value: appearance.themeMode,
                       onChanged: (m) =>
@@ -98,10 +97,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     const SizedBox(height: 12),
                     SegmentedControl<ColorStyle>(
                       segments: const [
+                        (ColorStyle.monochrome, '纯净'),
                         (ColorStyle.vivid, '鲜明'),
                         (ColorStyle.tinted, '浸润'),
                         (ColorStyle.soft, '柔和'),
-                        (ColorStyle.monochrome, '纯净'),
                       ],
                       value: appearance.colorStyle,
                       onChanged: (s) =>
@@ -116,6 +115,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               InfoHeader(
                 info: const Info(label: '上课提醒与闹钟', glyph: KebiaoGlyphs.bell),
                 actions: [
+                  if (!isDemo)
+                    TextButton(
+                      onPressed: () async {
+                        final msg = await notifier.testSystemAlarm();
+                        if (context.mounted) {
+                          BannerHost.maybeOf(context)?.show(
+                            msg,
+                            level: BannerLevel.info,
+                          );
+                        }
+                      },
+                      child: const Text('测试闹钟'),
+                    ),
                   if (!isDemo)
                     TextButton(
                       onPressed: () async {
@@ -259,12 +271,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   children: [
                     Card(
                       fill: Colors.transparent,
-                      onPressed: () {
-                        Clipboard.setData(const ClipboardData(text: kRepoUrl));
-                        BannerHost.maybeOf(context)?.show(
-                          '已复制项目地址：$kRepoUrl',
-                          level: BannerLevel.info,
-                        );
+                      onPressed: () async {
+                        final ok = await notifier.openUrl(kRepoUrl);
+                        if (!ok && context.mounted) {
+                          BannerHost.maybeOf(context)?.show(
+                            '无法打开浏览器，请手动访问 $kRepoUrl',
+                            level: BannerLevel.info,
+                          );
+                        }
                       },
                       child: ListRow(
                         title: const Text('项目地址'),

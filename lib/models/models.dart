@@ -350,8 +350,8 @@ class ReminderSettings {
 
 class PrismAppearance {
   const PrismAppearance({
-    this.themeMode = ThemeMode.dark,
-    this.colorStyle = ColorStyle.vivid,
+    this.themeMode = ThemeMode.system,
+    this.colorStyle = ColorStyle.monochrome,
     this.seedColor = const Color(0xFF007AFF),
     this.liquidGlass = true,
   });

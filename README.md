@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.0-prism/keda-kebiao-v2.0.0-prism.apk"><b>下载最新正式签名 APK (v2.0.0-prism)</b></a>
+  <a href="https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.4-prism/keda-kebiao-v2.0.4-prism.apk"><b>下载最新正式签名 APK (v2.0.4-prism)</b></a>
   · 支持 Android 8.0+ · 纯本机 Dart 直连教务，无需任何电脑端或第三方服务器
 </p>
 
@@ -124,7 +124,7 @@ flutter build apk --release
 zipalign -f -p 4 build/app/outputs/flutter-apk/app-release.apk aligned.apk
 apksigner sign --ks .secrets/kebiao-release.jks --ks-key-alias kebiao \
   --v2-signing-enabled true --v3-signing-enabled true \
-  --out dist/keda-kebiao-v2.0.0-prism.apk aligned.apk
+  --out dist/keda-kebiao-v2.0.4-prism.apk aligned.apk
 ```
 
 ---

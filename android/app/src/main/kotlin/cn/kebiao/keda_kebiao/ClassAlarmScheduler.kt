@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.provider.AlarmClock
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -27,6 +28,12 @@ object ClassAlarmScheduler {
     const val CH_REMIND = "kebiao_class_remind"
     private const val REQ_WAKE = 4101
     private const val REQ_REMIND = 4102
+    private const val PREF_META = "kebiao_native_meta"
+    private const val KEY_SYS_ALARM_STAMP = "sys_alarm_stamp"
+    private const val KEY_SYS_ALARM_MSG = "sys_alarm_msg"
+
+    @Volatile
+    var appForeground: Boolean = false
 
     private fun readSnapshot(context: Context): JSONObject? {
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
@@ -146,10 +153,120 @@ object ClassAlarmScheduler {
             armOrCancel(context, am, REQ_WAKE, true, wakePlan)
             armOrCancel(context, am, REQ_REMIND, false, remindPlan)
         }
+        syncSystemWake(context, wakePlan)
         return mapOf(
             "nextWake" to describe(wakePlan),
             "nextRemind" to describe(remindPlan)
         )
+    }
+
+    fun syncSystemWake(context: Context, cachedPlan: AlarmPlan? = null) {
+        if (!appForeground) return
+        val wakePlan = cachedPlan ?: findNext(context, morningWake = true)
+        val prefs = context.getSharedPreferences(PREF_META, Context.MODE_PRIVATE)
+        val prevStamp = prefs.getString(KEY_SYS_ALARM_STAMP, null)
+        val prevMsg = prefs.getString(KEY_SYS_ALARM_MSG, null)
+
+        if (wakePlan == null) {
+            if (!prevMsg.isNullOrEmpty()) {
+                dismissSystemAlarm(context, prevMsg)
+                prefs.edit().remove(KEY_SYS_ALARM_STAMP).remove(KEY_SYS_ALARM_MSG).apply()
+            }
+            return
+        }
+
+        val stamp = "${wakePlan.triggerAt.toLocalDate()}_${wakePlan.triggerAt.hour}:${wakePlan.triggerAt.minute}_${wakePlan.courseName}"
+        if (stamp == prevStamp) return
+
+        if (!prevMsg.isNullOrEmpty()) {
+            dismissSystemAlarm(context, prevMsg)
+        }
+
+        val msg = "早课 · ${wakePlan.courseName} (${WidgetStore.hhmm(wakePlan.classAt.toLocalTime())})"
+        val ok = setSystemAlarm(
+            context = context,
+            hour = wakePlan.triggerAt.hour,
+            minute = wakePlan.triggerAt.minute,
+            message = msg,
+            skipUi = true
+        )
+        if (ok) {
+            prefs.edit()
+                .putString(KEY_SYS_ALARM_STAMP, stamp)
+                .putString(KEY_SYS_ALARM_MSG, msg)
+                .apply()
+        }
+    }
+
+    fun testSystemAlarm(context: Context): String {
+        val target = LocalDateTime.now().plusMinutes(2)
+        val hhmm = WidgetStore.hhmm(target.toLocalTime())
+        val ok = setSystemAlarm(
+            context = context,
+            hour = target.hour,
+            minute = target.minute,
+            message = "科大课表测试闹钟",
+            skipUi = false
+        )
+        return if (ok) {
+            "已调用系统时钟设置 $hhmm 测试闹钟"
+        } else {
+            "未找到系统时钟应用，无法设置闹钟"
+        }
+    }
+
+    private fun setSystemAlarm(
+        context: Context,
+        hour: Int,
+        minute: Int,
+        message: String,
+        skipUi: Boolean
+    ): Boolean {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
+            putExtra(AlarmClock.EXTRA_VIBRATE, true)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true
+            } else {
+                // Some OEM ROMs hide package resolution even with <queries>; try directly
+                context.startActivity(intent)
+                true
+            }
+        } catch (_: Exception) {
+            if (skipUi) {
+                try {
+                    intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    context.startActivity(intent)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun dismissSystemAlarm(context: Context, message: String) {
+        try {
+            val intent = Intent(AlarmClock.ACTION_DISMISS_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
+                putExtra(AlarmClock.EXTRA_MESSAGE, message)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun armOrCancel(
