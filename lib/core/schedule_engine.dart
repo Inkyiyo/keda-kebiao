@@ -279,6 +279,8 @@ class CourseStat {
     required this.weekCount,
     required this.totalSections,
     required this.doneSections,
+    required this.totalTimes,
+    required this.doneTimes,
     required this.remainingDates,
     required this.isCustom,
   });
@@ -289,11 +291,14 @@ class CourseStat {
   final int weekCount;
   final int totalSections;
   final int doneSections;
+  final int totalTimes;
+  final int doneTimes;
   final List<String> remainingDates; // e.g. ["12/10", "12/17"]
   final bool isCustom;
 
   int get remainingSections => (totalSections - doneSections).clamp(0, totalSections);
-  double get progress => totalSections > 0 ? (doneSections / totalSections).clamp(0.0, 1.0) : 0;
+  int get remainingTimes => (totalTimes - doneTimes).clamp(0, totalTimes);
+  double get progress => totalTimes > 0 ? (doneTimes / totalTimes).clamp(0.0, 1.0) : 0;
 }
 
 List<CourseStat> aggregateCourseStats(
@@ -323,6 +328,9 @@ List<CourseStat> aggregateCourseStats(
 
         final secCount = (c.end - c.start + 1).clamp(1, 12);
         acc.totalSections += secCount;
+        // 学校每种课一次连上两节：另按「次」统计（一次 = 两节），与 v1.0.21 一致。
+        final meetings = (secCount / 2).round().clamp(1, 12);
+        acc.totalTimes += meetings;
 
         var isPast = false;
         if (dayDate != null) {
@@ -342,7 +350,10 @@ List<CourseStat> aggregateCourseStats(
             acc.remainingDateKeys.add((dayDate.millisecondsSinceEpoch, label));
           }
         }
-        if (isPast) acc.doneSections += secCount;
+        if (isPast) {
+          acc.doneSections += secCount;
+          acc.doneTimes += meetings;
+        }
       }
     }
   }
@@ -361,6 +372,8 @@ List<CourseStat> aggregateCourseStats(
       weekCount: acc.weeks.length,
       totalSections: acc.totalSections,
       doneSections: acc.doneSections,
+      totalTimes: acc.totalTimes,
+      doneTimes: acc.doneTimes,
       remainingDates: uniqueLabels,
       isCustom: acc.isCustom,
     );
@@ -385,5 +398,7 @@ class _StatAcc {
   final Set<(int, String)> remainingDateKeys = {};
   int totalSections = 0;
   int doneSections = 0;
+  int totalTimes = 0;
+  int doneTimes = 0;
   bool isCustom = false;
 }

@@ -258,15 +258,21 @@ Course? _toCourse(Map<dynamic, dynamic> raw, int weekday) {
   final location = locRaw != null ? cleanText(shortenLocation(locRaw.toString())) : '';
   final weeks = cleanText(_first(raw, ['classWeek', 'zc', 'weeks', 'skzc', 'weekOfSemester']));
 
+  // The course's own classTime is authoritative for its weekday (v1 does
+  // the same). The day blocks the API returns start on Sunday, not Monday,
+  // so a block index must never be treated as the weekday.
+  final ownWd = _courseWeekday(raw);
+  final wd = ownWd > 0 ? ownWd : weekday;
+
   return Course(
-    id: makeCourseId(weekday, rng.$1, name, location),
+    id: makeCourseId(wd, rng.$1, name, location),
     name: name,
     teacher: teacher,
     location: location,
     start: rng.$1,
     end: rng.$2,
     weeks: weeks,
-    weekday: weekday,
+    weekday: wd,
   );
 }
 
@@ -327,12 +333,17 @@ WeekSchedule normalizeCurriculum(
   final perDay = List.generate(dayTotal, (_) => <Course>[]);
   var parsedTotal = 0;
 
-  // Primary: per-day `item` array/map (matches HnustClient.java dayCourses)
+  // Primary: per-day `item` array/map (matches HnustClient.java dayCourses).
+  // NOTE: the API's day blocks start on Sunday, so the block index is NOT
+  // the weekday. The day's true weekday comes from its xqmc entry.
   for (var i = 0; i < dayTotal; i++) {
+    final dateInfo0 = (i < dates.length && dates[i] is Map) ? dates[i] as Map : const {};
+    final dayWd = weekdayNumber(dateInfo0['xqmc']);
+    final fallbackWd = dayWd > 0 ? dayWd : i + 1;
     final rawCourses = _extractDayCourses(items, i);
     for (final raw in rawCourses) {
       if (raw is! Map) continue;
-      final c = _toCourse(raw, i + 1);
+      final c = _toCourse(raw, fallbackWd);
       if (c != null) {
         perDay[i].add(c);
         parsedTotal++;
@@ -375,12 +386,14 @@ WeekSchedule normalizeCurriculum(
     }
     expanded.sort((a, b) => a.start != b.start ? a.start.compareTo(b.start) : a.name.compareTo(b.name));
     final dateInfo = (i < dates.length && dates[i] is Map) ? dates[i] as Map : const {};
+    final effWd = weekdayNumber(dateInfo['xqmc']);
+    final dayIndex = effWd > 0 ? effWd : i + 1;
     days.add(DaySchedule(
       date: cleanText(dateInfo['mxrq']),
       weekday: cleanText(dateInfo['xqmc']).isNotEmpty
           ? cleanText(dateInfo['xqmc'])
-          : (i < 7 ? weekdayLabels[i] : ''),
-      dayIndex: i + 1,
+          : (dayIndex >= 1 && dayIndex <= 7 ? weekdayLabels[dayIndex - 1] : ''),
+      dayIndex: dayIndex,
       courses: mergeAdjacentCourses(expanded),
     ));
   }

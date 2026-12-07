@@ -14,7 +14,12 @@ import '../core/schedule_engine.dart';
 import '../models/models.dart';
 
 const Color kAzureSeed = Color(0xFF007AFF);
-const String kAppVersion = '2.0.5';
+const String kAppVersion = '2.0.6';
+
+/// Version of the timetable parser that produced the cached weeks.
+/// Bump whenever the parser's weekday/date mapping changes, so old
+/// cached weeks are dropped and re-fetched instead of showing stale data.
+const int kWeekCacheParserVersion = 2;
 const String kRepoUrl = 'https://github.com/Inkyiyo/keda-kebiao';
 const String kReleasesUrl = 'https://github.com/Inkyiyo/keda-kebiao/releases';
 const String kReleaseApkUrl =
@@ -201,8 +206,13 @@ class AppNotifier extends StateNotifier<AppState> {
           orElse: () => ColorStyle.monochrome,
         );
 
+        // Week data parsed by an older parser (weekday from block index)
+        // is stale once the parser changes: drop it so it is re-fetched.
+        // Bump kWeekCacheParserVersion whenever the parser's weekday/date
+        // mapping changes.
         final cachedWeeks = json['weekCache'];
-        if (cachedWeeks is Map) {
+        final cacheParserVersion = (json['parserVersion'] as num?)?.toInt() ?? 0;
+        if (cachedWeeks is Map && cacheParserVersion == kWeekCacheParserVersion) {
           for (final entry in cachedWeeks.entries) {
             try {
               if (entry.value is Map) {
@@ -321,6 +331,7 @@ class AppNotifier extends StateNotifier<AppState> {
         'reminders': state.reminders.toJson(),
         'themeMode': state.appearance.themeMode.name,
         'colorStyle': state.appearance.colorStyle.name,
+        'parserVersion': kWeekCacheParserVersion,
         'weekCache': _weekCache.map((k, v) => MapEntry(k, v.toJson())),
       }),
     );
@@ -487,9 +498,19 @@ class AppNotifier extends StateNotifier<AppState> {
           raw = await client.fetchWeek(week: requested, kbjcmsid: kbjcmsid);
           String? inferredStart;
           if (raw.days.isNotEmpty) {
-            final mon = parseIsoDate(raw.days.first.date);
-            if (mon != null && raw.week >= 1) {
-              inferredStart = formatIsoDate(mon.subtract(Duration(days: (raw.week - 1) * 7)));
+            // The week's Monday is the block whose date is a Monday, not
+            // days.first: the API's day blocks start on Sunday.
+            DateTime? monday;
+            for (final d in raw.days) {
+              final dt = parseIsoDate(d.date);
+              if (dt != null && dt.weekday == DateTime.monday) {
+                monday = dt;
+                break;
+              }
+            }
+            monday ??= parseIsoDate(raw.days.first.date);
+            if (monday != null && raw.week >= 1) {
+              inferredStart = formatIsoDate(monday.subtract(Duration(days: (raw.week - 1) * 7)));
             }
           }
           if (term.kbjcmsid != kbjcmsid ||

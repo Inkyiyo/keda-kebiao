@@ -121,7 +121,7 @@ class _CoursesPageState extends ConsumerState<CoursesPage> {
                 final datesPreview = c.remainingDates.isEmpty
                     ? '已结课'
                     : '剩余上课：${c.remainingDates.take(6).join("、")}'
-                        '${c.remainingDates.length > 6 ? " 等 ${c.remainingDates.length} 次" : ""}';
+                        '${c.remainingTimes > 6 ? " 等 ${c.remainingTimes} 次" : ""}';
 
                 return Card(
                   radius: AppCorner.xl,
@@ -182,7 +182,7 @@ class _CoursesPageState extends ConsumerState<CoursesPage> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            '共 ${c.totalSections} 节 · 已上 ${c.doneSections} 节 · 还剩 ${c.remainingSections} 节',
+                            '共 ${c.totalTimes} 次 · 已上 ${c.doneTimes} 次 · 还剩 ${c.remainingTimes} 次',
                             style: AppTextStyle.caption2
                                 .of(ctx, emphasized: true)
                                 .copyWith(color: colors.onSurface),
