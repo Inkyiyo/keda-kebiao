@@ -33,8 +33,8 @@ class Api {
 
     private final Store store;
     private final Context appCtx;
-    private final Map<Integer, long[]> stamps = new HashMap<>();
-    private final Map<Integer, JSONObject> weeks = new HashMap<>();
+    private final Map<Integer, long[]> stamps = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Integer, JSONObject> weeks = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, HnustClient> pending = new HashMap<>();
     private int loginFails = 0;
     private final long startedAt = System.currentTimeMillis();
@@ -302,16 +302,25 @@ class Api {
     // ------------------------------------------------------------------ //
     // 课表
     // ------------------------------------------------------------------ //
+    private final Object reloginLock = new Object();
+    private long lastReloginOkMs = 0;
+
     private boolean relogin() {
-        String password = store.password();
-        if (store.username().isEmpty() || password.isEmpty()) return false;
-        try {
-            HnustClient client = new HnustClient(store.campus());
-            client.login(store.username(), password, null);
-            store.saveToken(client.token, client.cookiesJson());
-            return true;
-        } catch (Exception e) {
-            return false;
+        // 并发拉取时多个线程可能同时撞上会话过期：串行化重登；
+        // 刚有人重登成功（15 秒内）就直接复用新会话，不重复登。
+        synchronized (reloginLock) {
+            if (System.currentTimeMillis() - lastReloginOkMs < 15000) return true;
+            String password = store.password();
+            if (store.username().isEmpty() || password.isEmpty()) return false;
+            try {
+                HnustClient client = new HnustClient(store.campus());
+                client.login(store.username(), password, null);
+                store.saveToken(client.token, client.cookiesJson());
+                lastReloginOkMs = System.currentTimeMillis();
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 
@@ -359,6 +368,7 @@ class Api {
         }
 
         JSONObject data = null;
+        String tokenAtStart = store.token();
         for (int attempt = 1; attempt <= 2; attempt++) {
             HnustClient client = new HnustClient(store.campus());
             client.restoreSession(store.token(), store.cookies());
@@ -375,7 +385,9 @@ class Api {
                 if (("expired".equals(e.kind) || "network".equals(e.kind)) && attempt == 1 && relogin()) {
                     continue;
                 }
-                if ("expired".equals(e.kind)) store.clearSession(true);
+                // 并发下别的线程可能刚重登换了新 token：只有 token 没变才清会话，
+                // 别把人家刚存的新会话误清掉。
+                if ("expired".equals(e.kind) && tokenAtStart.equals(store.token())) store.clearSession(true);
                 throw e;
             }
         }
@@ -415,6 +427,46 @@ class Api {
     private void cachePut(int key, JSONObject data, long stamp) {
         weeks.put(key, data);
         stamps.put(key, new long[]{stamp});
+    }
+
+    private static final int FETCH_PARALLEL = 5;
+
+    /**
+     * 并发拉取多周课表（最多同时 5 周）：学校服务器只承受串行往返的话
+     * 20 周要等 20 轮，并发后约 4 轮。单周失败不影响其他周；
+     * 返回 失败周→错误 的映射，空表示全部成功。每周的缓存/落盘语义
+     * 与串行版 fetchWeek 完全一致。
+     */
+    private java.util.Map<Integer, HnustClient.ApiError> fetchWeeksParallel(
+            java.util.List<Integer> targets, boolean force) {
+        java.util.Map<Integer, HnustClient.ApiError> errors =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        if (targets.isEmpty()) return errors;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors
+                .newFixedThreadPool(Math.min(FETCH_PARALLEL, targets.size()));
+        try {
+            java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int w : targets) {
+                futures.add(pool.submit(() -> {
+                    try {
+                        fetchWeek(w, force);
+                    } catch (HnustClient.ApiError e) {
+                        errors.put(w, e);
+                    } catch (Exception ignored) {
+                    }
+                    return null;
+                }));
+            }
+            for (java.util.concurrent.Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception ignored) {
+                }
+            }
+        } finally {
+            pool.shutdown();
+        }
+        return errors;
     }
 
     private void cacheClear() {
@@ -505,18 +557,12 @@ class Api {
         Thread thread = new Thread(() -> {
             try {
                 int total = store.totalWeeks();
-                int fetched = 0;
+                java.util.List<Integer> targets = new java.util.ArrayList<>();
                 for (int w = 1; w <= total; w++) {
-                    if (!store.weekCache(w).isEmpty()) continue;
-                    try {
-                        fetchWeek(w, false);
-                        fetched++;
-                        Thread.sleep(120);
-                    } catch (HnustClient.ApiError e) {
-                        if ("expired".equals(e.kind)) break;
-                    } catch (Exception ignored) {
-                    }
+                    if (store.weekCache(w).isEmpty()) targets.add(w);
                 }
+                java.util.Map<Integer, HnustClient.ApiError> errors = fetchWeeksParallel(targets, false);
+                int fetched = targets.size() - errors.size();
                 if (fetched > 0) {
                     Diag.step("整学期课表预缓存完成，新拉 " + fetched + " 周");
                     ClassAlarms.reschedule(appCtx);
@@ -546,20 +592,20 @@ class Api {
                 int total = store.totalWeeks();
                 java.util.Map<Integer, String> before = new java.util.HashMap<>();
                 for (int w = 1; w <= total; w++) before.put(w, store.weekCache(w));
-                int changed = 0;
+                java.util.List<Integer> targets = new java.util.ArrayList<>();
+                for (int w = 1; w <= total; w++) targets.add(w);
+                java.util.Map<Integer, HnustClient.ApiError> errors = fetchWeeksParallel(targets, true);
                 boolean expired = false;
-                for (int w = 1; w <= total; w++) {
-                    try {
-                        fetchWeek(w, true);
-                        if (!store.weekCache(w).equals(before.get(w))) changed++;
-                        Thread.sleep(120);
-                    } catch (HnustClient.ApiError e) {
-                        if ("expired".equals(e.kind)) {
-                            expired = true;
-                            break;
-                        }
-                    } catch (Exception ignored) {
+                for (HnustClient.ApiError e : errors.values()) {
+                    if ("expired".equals(e.kind)) {
+                        expired = true;
+                        break;
                     }
+                }
+                int changed = 0;
+                for (int w = 1; w <= total; w++) {
+                    if (errors.containsKey(w)) continue;
+                    if (!store.weekCache(w).equals(before.get(w))) changed++;
                 }
                 if (!expired) {
                     store.setLastRevalidateMs(System.currentTimeMillis());
@@ -588,24 +634,26 @@ class Api {
         start = Math.max(1, Math.min(start, end));
 
         int cur = start;
-        int done = 0;
-        while (cur <= end && done < limit) {
-            try {
-                fetchWeek(cur, force);
-            } catch (HnustClient.ApiError e) {
+        {
+            int batchEnd = Math.min(end, cur + limit - 1);
+            java.util.List<Integer> targets = new java.util.ArrayList<>();
+            for (int w = cur; w <= batchEnd; w++) targets.add(w);
+            java.util.Map<Integer, HnustClient.ApiError> errors = fetchWeeksParallel(targets, force);
+            if (!errors.isEmpty()) {
+                int f = java.util.Collections.min(errors.keySet());
+                HnustClient.ApiError e = errors.get(f);
                 JSONObject out = fail(e.message, e.kind);
                 mergeAggregate(out, end);
                 try {
-                    out.put("scannedThrough", cur - 1);
-                    out.put("next", cur);
+                    out.put("scannedThrough", f - 1);
+                    out.put("next", f);
                     out.put("done", false);
                     out.put("total", end);
                 } catch (Exception ignored) {
                 }
                 return out;
             }
-            cur += 1;
-            done += 1;
+            cur = batchEnd + 1;
         }
 
         JSONObject out = ok();
@@ -634,6 +682,7 @@ class Api {
         Map<String, List<String>> teacherLists = new HashMap<>();
         Map<String, List<Integer>> weekList = new HashMap<>();
         Map<String, int[]> totals = new HashMap<>();
+        Map<String, int[]> times = new HashMap<>();
         List<String[]> sectionRows = store.sections();
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
 
@@ -671,6 +720,7 @@ class Api {
                         teacherLists.put(name, new ArrayList<>());
                         weekList.put(name, new ArrayList<>());
                         totals.put(name, new int[]{0, 0});
+                        times.put(name, new int[]{0, 0});
                     }
                     List<String> teachers = teacherLists.get(name);
                     if (!teacher.isEmpty() && !teachers.contains(teacher)) teachers.add(teacher);
@@ -690,6 +740,7 @@ class Api {
                             slot.put("teacher", teacher);
                             slot.put("location", location);
                             slot.put("weeks", 0);
+                            slot.put("dates", new JSONArray());
                         } catch (Exception ignored) {
                         }
                         slotMap.put(slotKey, slot);
@@ -698,10 +749,20 @@ class Api {
                         slot.put("weeks", slot.optInt("weeks") + 1);
                     } catch (Exception ignored) {
                     }
+                    try {
+                        slot.optJSONArray("dates").put(date);
+                    } catch (Exception ignored) {
+                    }
 
                     int[] tot = totals.get(name);
                     tot[0] += span;
-                    if (isDone(date, endSec, sectionRows, now)) tot[1] += span;
+                    boolean doneOcc = isDone(date, endSec, sectionRows, now);
+                    if (doneOcc) tot[1] += span;
+                    // 学校每种课一次连上两节：另按「次」统计（一次 = 两节）
+                    int meetings = Math.max(1, (int) Math.round(span / 2.0));
+                    int[] tim = times.get(name);
+                    tim[0] += meetings;
+                    if (doneOcc) tim[1] += meetings;
                 }
             }
         }
@@ -725,6 +786,9 @@ class Api {
                 int[] tot = totals.get(name);
                 item.put("totalSections", tot[0]);
                 item.put("doneSections", tot[1]);
+                int[] tim = times.get(name);
+                item.put("totalTimes", tim[0]);
+                item.put("doneTimes", tim[1]);
             } catch (Exception ignored) {
             }
         }

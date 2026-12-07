@@ -411,23 +411,48 @@
           : `${course.teachers.slice(0, 2).join("、")} 等 ${course.teachers.length} 位老师`)
         : (course.teacher || "教师未填");
       const multiTeacher = (course.teachers || []).length > 1;
-      const slotLines = (course.slots || []).map((s) => {
-        const bits = [`周${s.weekday} ${s.start}${s.end !== s.start ? `-${s.end}` : ""} 节`];
-        if (multiTeacher && s.teacher) bits.push(s.teacher);
-        if (s.location) bits.push(s.location);
-        return escapeHtml(bits.join(" · "));
+      const nowD = new Date();
+      const todayIso = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}-${String(nowD.getDate()).padStart(2, "0")}`;
+      const wdNames = ["日", "一", "二", "三", "四", "五", "六"];
+      const fmtDate = (iso) => {
+        const [y, m, d] = String(iso).split("-").map(Number);
+        if (!y || !m || !d) return iso;
+        return `${m}月${d}日 星期${wdNames[new Date(y, m - 1, d).getDay()]}`;
+      };
+      const occ = [];
+      (course.slots || []).forEach((s) => {
+        const tail = [`${s.start}${s.end !== s.start ? `-${s.end}` : ""} 节`];
+        if (multiTeacher && s.teacher) tail.push(s.teacher);
+        if (s.location) tail.push(s.location);
+        if (s.dates && s.dates.length) {
+          s.dates.forEach((iso) => occ.push({ iso, tail }));
+        } else {
+          occ.push({ iso: null, tail, weekday: s.weekday });
+        }
+      });
+      occ.sort((a, b) => {
+        const ka = a.iso || "9999", kb = b.iso || "9999";
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      });
+      const slotLines = occ.map(({ iso, tail, weekday }) => {
+        if (!iso) return escapeHtml(`周${weekday} ${tail.join(" · ")}`);
+        const line = `${fmtDate(iso)} · ${tail.join(" · ")}`;
+        return iso < todayIso
+          ? `<span style="opacity:.45">${escapeHtml(line)}</span>`
+          : escapeHtml(line);
       }).join("<br>");
-      const total = course.totalSections || 0;
-      const done = course.doneSections || 0;
+      const total = course.totalTimes != null ? course.totalTimes : Math.round((course.totalSections || 0) / 2);
+      const done = course.doneTimes != null ? course.doneTimes : Math.round((course.doneSections || 0) / 2);
       const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
       return `<div class="course-item" style="--c-bg:${c.bg}">
           <span class="dot" style="background:${c.bar}"></span>
           <div class="info">
             <h4>${escapeHtml(course.name)}</h4>
             <p class="meta">${escapeHtml(teachers)}</p>
-            <p class="meta">${slotLines}</p>
-            <p class="meta">共 ${total} 节 · 已上 ${done} 节</p>
+            <p class="meta">共 ${total} 次 · 已上 ${done} 次</p>
             <div class="c-prog"><i style="width:${pct}%"></i></div>
+            <p class="expand-hint">全部上课日期<span class="chev">▾</span></p>
+            <div class="slot-dates"><p class="meta">${slotLines}</p></div>
           </div>
           <span class="stat">${course.count} 周</span>
         </div>`;
@@ -611,6 +636,10 @@
     });
 
     $("#scan-btn").addEventListener("click", () => loadCourses(true, $("#scan-btn").dataset.mode === "revalidate"));
+    $("#course-list").addEventListener("click", (e) => {
+      const item = e.target.closest(".course-item");
+      if (item) item.classList.toggle("open");
+    });
     $("#scan-note").addEventListener("dblclick", () => loadCourses(true, true));
 
     $("#weeks-minus").addEventListener("click", () => updateWeeks(-1));
