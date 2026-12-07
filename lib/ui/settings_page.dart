@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -25,13 +24,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     try {
       final notifier = ref.read(appProvider.notifier);
       final res = await notifier.checkUpdate();
-      final opened = await notifier.openUrl(res.targetUrl);
-      if (mounted) {
+      if (!mounted) return;
+      if (res.error != null) {
         BannerHost.maybeOf(context)?.show(
-          opened ? res.message : '无法打开浏览器，请手动访问 ${res.targetUrl}',
-          level: res.hasUpdate ? BannerLevel.success : BannerLevel.info,
+          res.error!,
+          level: BannerLevel.error,
         );
+        return;
       }
+      if (!res.hasUpdate) {
+        BannerHost.maybeOf(context)?.show(
+          '当前已是最新版本 v$kAppVersion',
+          level: BannerLevel.info,
+        );
+        return;
+      }
+      await showFormSheet<void>(
+        context: context,
+        builder: (sheetCtx) => _UpdateSheet(result: res),
+      );
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
@@ -309,18 +320,33 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     Card(
                       fill: Colors.transparent,
-                      onPressed: () {
-                        final logText = notifier.diag.format();
-                        Clipboard.setData(ClipboardData(text: logText));
-                        BannerHost.maybeOf(context)?.show(
-                          '脱敏诊断日志已复制到剪贴板',
-                          level: BannerLevel.info,
-                        );
+                      onPressed: () async {
+                        final now = DateTime.now();
+                        String p2(int n) => n.toString().padLeft(2, '0');
+                        final name =
+                            'kebiao-diag-${now.year}${p2(now.month)}${p2(now.day)}-${p2(now.hour)}${p2(now.minute)}.txt';
+                        try {
+                          final saved = await notifier.exportTextFile(
+                            name,
+                            notifier.diag.format(),
+                          );
+                          if (!context.mounted) return;
+                          BannerHost.maybeOf(context)?.show(
+                            saved ? '诊断日志已保存到所选位置' : '已取消导出',
+                            level: BannerLevel.info,
+                          );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          BannerHost.maybeOf(context)?.show(
+                            '导出失败：$e',
+                            level: BannerLevel.error,
+                          );
+                        }
                       },
                       child: ListRow(
-                        title: const Text('复制脱敏诊断日志'),
+                        title: const Text('导出脱敏诊断日志'),
                         subtitle: Text(
-                          '密码、token 与学号后 6 位自动打码',
+                          '选择保存位置 · 密码、token 与学号后 6 位自动打码',
                           style: AppTextStyle.caption1
                               .of(bodyCtx)
                               .copyWith(color: colors.onSurfaceVariant),
@@ -396,6 +422,182 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In-app update announcement: release notes plus download-and-install.
+class _UpdateSheet extends ConsumerStatefulWidget {
+  const _UpdateSheet({required this.result});
+
+  final UpdateCheckResult result;
+
+  @override
+  ConsumerState<_UpdateSheet> createState() => _UpdateSheetState();
+}
+
+class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
+  bool _downloading = false;
+  double? _progress;
+  String? _apkPath;
+  String? _notice;
+  bool _noticeIsError = false;
+
+  Future<void> _download() async {
+    final url = widget.result.apkUrl;
+    if (url == null) return;
+    setState(() {
+      _downloading = true;
+      _progress = null;
+      _notice = null;
+    });
+    try {
+      final path = await ref.read(appProvider.notifier).downloadApk(
+        url,
+        (p) {
+          if (mounted) setState(() => _progress = p);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _apkPath = path;
+      });
+      await _install();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _notice = '下载失败：$e';
+        _noticeIsError = true;
+      });
+    }
+  }
+
+  Future<void> _install() async {
+    final path = _apkPath;
+    if (path == null) return;
+    final res = await ref.read(appProvider.notifier).installApk(path);
+    if (!mounted) return;
+    switch (res) {
+      case 'started':
+        Navigator.of(context).pop();
+      case 'needPermission':
+        setState(() {
+          _notice = '系统还没允许本应用安装更新：已为你打开设置页，允许后回到这里点「安装」。';
+          _noticeIsError = false;
+        });
+      case 'signatureMismatch':
+        setState(() {
+          _notice = '这个安装包的签名与当前应用不一致，无法覆盖安装。';
+          _noticeIsError = true;
+        });
+      case 'missing':
+        setState(() {
+          _notice = '安装包不见了，请重新下载。';
+          _noticeIsError = true;
+          _apkPath = null;
+        });
+      default:
+        setState(() {
+          _notice = '调起安装失败：$res';
+          _noticeIsError = true;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final result = widget.result;
+    return PrismScaffold(
+      bar: prismBar(
+        title: Text('发现新版本 ${result.tag}'),
+        actions: [
+          IconButton(
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const GlyphIcon(Glyphs.close, size: 18),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '当前版本 v$kAppVersion',
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                child: Text(
+                  result.notes.isEmpty ? '（此版本没有附更新说明）' : result.notes,
+                  style: AppTextStyle.subheadline.of(context),
+                ),
+              ),
+            ),
+            if (_notice != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _notice!,
+                style: AppTextStyle.caption1.of(context).copyWith(
+                      color: _noticeIsError ? colors.error : colors.primary,
+                    ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (result.apkUrl == null)
+              Text(
+                '此版本没有附带安装包，请前往 GitHub 下载。',
+                style: AppTextStyle.subheadline
+                    .of(context)
+                    .copyWith(color: colors.onSurfaceVariant),
+              )
+            else if (_downloading) ...[
+              LinearProgressIndicator(value: _progress),
+              const SizedBox(height: 8),
+              Text(
+                _progress == null
+                    ? '正在下载…'
+                    : '正在下载… ${(_progress! * 100).toStringAsFixed(0)}%',
+                textAlign: TextAlign.center,
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: colors.onSurfaceVariant),
+              ),
+            ] else if (_apkPath == null)
+              SizedBox(
+                height: 50,
+                child: FilledButton(
+                  onPressed: _download,
+                  child: const Text('下载并安装'),
+                ),
+              )
+            else
+              SizedBox(
+                height: 50,
+                child: FilledButton(
+                  onPressed: _install,
+                  child: const Text('安装'),
+                ),
+              ),
+            const SizedBox(height: 10),
+            Center(
+              child: TextButton(
+                onPressed: () =>
+                    ref.read(appProvider.notifier).openUrl(result.htmlUrl),
+                child: const Text('在 GitHub 查看'),
+              ),
+            ),
+          ],
         ),
       ),
     );

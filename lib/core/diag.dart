@@ -1,6 +1,10 @@
 class DiagLogger {
   DiagLogger({this.capacity = 400});
 
+  /// Process-wide logger: framework error hooks (see main.dart) and the app
+  /// notifier write into the same buffer, so exported logs include crashes.
+  static final DiagLogger shared = DiagLogger();
+
   final int capacity;
   final List<String> _lines = [];
 

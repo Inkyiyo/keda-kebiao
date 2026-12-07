@@ -1,8 +1,11 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'core/diag.dart';
 import 'providers/app_provider.dart';
 import 'ui/courses_page.dart';
 import 'ui/glyphs.dart';
@@ -14,6 +17,21 @@ import 'ui/today_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Record framework/render errors into the diagnostic log so they can be
+  // exported later instead of vanishing with the error screen.
+  final defaultOnError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    DiagLogger.shared.record('E', '框架异常：${details.exceptionAsString()}');
+    final frames = details.stack?.toString().split('\n').take(8).join('\n');
+    if (frames != null && frames.isNotEmpty) {
+      DiagLogger.shared.record('E', frames);
+    }
+    defaultOnError?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    DiagLogger.shared.record('E', '未捕获异常：$error');
+    return false;
+  };
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return Directionality(
       textDirection: TextDirection.ltr,

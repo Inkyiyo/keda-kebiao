@@ -720,6 +720,25 @@ class _LiquidGlassHostLayer extends ContainerLayer {
       }
       return (atlas: previous.image, taken: false, kept: 0);
     }
+    // A level with no placed content (or content not laid out yet) has a
+    // zero-size atlas, and toImageSync throws "Invalid image dimensions"
+    // for a 0x0 image. This is the startup race: the glass host captures
+    // before anything is painted behind it. Reuse the previous atlas, or
+    // seed a 1x1 transparent one on the very first capture.
+    if (size.width.toInt() < 1 || size.height.toInt() < 1) {
+      for (final picture in pictures) {
+        picture.dispose();
+      }
+      if (previous != null) {
+        return (atlas: previous.image, taken: false, kept: 0);
+      }
+      final seedRecorder = ui.PictureRecorder();
+      Canvas(seedRecorder)
+        ..drawColor(Colors.transparent, BlendMode.src);
+      final seed = seedRecorder.endRecording().toImageSync(1, 1);
+      _atlases.add((image: seed, bands: const <_Band>[]));
+      return (atlas: seed, taken: true, kept: 0);
+    }
     // Skia keeps what an image was drawn from for as long as the image lives,
     // so a capture copied from the last would hold every one before it.
     final carry =

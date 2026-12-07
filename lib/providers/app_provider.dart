@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,11 +14,30 @@ import '../core/schedule_engine.dart';
 import '../models/models.dart';
 
 const Color kAzureSeed = Color(0xFF007AFF);
-const String kAppVersion = '2.0.4';
+const String kAppVersion = '2.0.5';
 const String kRepoUrl = 'https://github.com/Inkyiyo/keda-kebiao';
 const String kReleasesUrl = 'https://github.com/Inkyiyo/keda-kebiao/releases';
 const String kReleaseApkUrl =
-    'https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.4-prism/keda-kebiao-v2.0.4-prism.apk';
+    'https://github.com/Inkyiyo/keda-kebiao/releases/download/v2.0.5-prism/keda-kebiao-v2.0.5-prism.apk';
+
+/// Outcome of an update check against the GitHub releases feed.
+class UpdateCheckResult {
+  const UpdateCheckResult({
+    this.hasUpdate = false,
+    this.tag = '',
+    this.notes = '',
+    this.apkUrl,
+    this.htmlUrl = kReleasesUrl,
+    this.error,
+  });
+
+  final bool hasUpdate;
+  final String tag;
+  final String notes;
+  final String? apkUrl;
+  final String htmlUrl;
+  final String? error;
+}
 
 class AppState {
   const AppState({
@@ -134,7 +154,7 @@ class AppNotifier extends StateNotifier<AppState> {
     _bootstrap();
   }
 
-  final DiagLogger diag = DiagLogger();
+  final DiagLogger diag = DiagLogger.shared;
   final Map<String, WeekSchedule> _weekCache = {};
   SharedPreferences? _prefs;
   bool _prefetching = false;
@@ -678,7 +698,7 @@ class AppNotifier extends StateNotifier<AppState> {
     return 0;
   }
 
-  Future<({bool hasUpdate, String message, String targetUrl})> checkUpdate() async {
+  Future<UpdateCheckResult> checkUpdate() async {
     try {
       final resp = await http
           .get(
@@ -703,29 +723,90 @@ class AppNotifier extends StateNotifier<AppState> {
           if (picked != null) {
             final tag = '${picked['tag_name'] ?? ''}';
             final htmlUrl = '${picked['html_url'] ?? kReleasesUrl}';
+            final notes = '${picked['body'] ?? ''}'.trim();
+            String? apkUrl;
+            final assets = picked['assets'];
+            if (assets is List) {
+              for (final a in assets) {
+                if (a is Map && '${a['name'] ?? ''}'.endsWith('.apk')) {
+                  apkUrl = '${a['browser_download_url']}';
+                  break;
+                }
+              }
+            }
             final hasNewer = _compareSemver(tag, kAppVersion) > 0;
-            return (
+            return UpdateCheckResult(
               hasUpdate: hasNewer,
-              message: hasNewer
-                  ? '发现新版本 $tag（当前 v$kAppVersion），正在打开发布页'
-                  : '当前已是最新版本 v$kAppVersion，正在打开发布页',
-              targetUrl: htmlUrl,
+              tag: tag,
+              notes: notes,
+              apkUrl: apkUrl,
+              htmlUrl: htmlUrl,
             );
           }
         }
       }
-      return (
-        hasUpdate: false,
-        message: '未能读取远端版本（HTTP ${resp.statusCode}），正在打开发布页',
-        targetUrl: kReleasesUrl,
-      );
-    } catch (_) {
-      return (
-        hasUpdate: false,
-        message: '检查更新失败，正在打开 GitHub 发布页',
-        targetUrl: kReleasesUrl,
-      );
+      return UpdateCheckResult(error: '未能读取远端版本（HTTP ${resp.statusCode}）');
+    } catch (e) {
+      return UpdateCheckResult(error: '检查更新失败：$e');
     }
+  }
+
+  static const _updaterChannel = MethodChannel('cn.kebiao/updater');
+
+  /// Download an APK into the app update cache, reporting progress 0..1
+  /// (null progress when the server gives no content length).
+  /// Returns the local file path of the downloaded APK.
+  Future<String> downloadApk(
+    String url,
+    void Function(double? progress) onProgress,
+  ) async {
+    final dir = await _updaterChannel.invokeMethod<String>('downloadDir');
+    if (dir == null || dir.isEmpty) {
+      throw StateError('无法获取下载目录');
+    }
+    final file = File('$dir/update.apk');
+    final client = http.Client();
+    try {
+      final resp = await client.send(http.Request('GET', Uri.parse(url)));
+      if (resp.statusCode != 200) {
+        throw StateError('下载失败（HTTP ${resp.statusCode}）');
+      }
+      final total = resp.contentLength ?? -1;
+      var received = 0;
+      final sink = file.openWrite();
+      await for (final chunk in resp.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress(total > 0 ? received / total : null);
+      }
+      await sink.flush();
+      await sink.close();
+      diag.record('S', '更新包下载完成：${file.path}（$received 字节）');
+      return file.path;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Ask the platform to install a downloaded APK.
+  /// Returns 'started', 'needPermission', 'signatureMismatch', 'missing',
+  /// or an 'error…' description.
+  Future<String> installApk(String path) async {
+    final res = await _updaterChannel.invokeMethod<String>(
+      'installApk',
+      {'path': path},
+    );
+    return res ?? 'error';
+  }
+
+  /// Save text through the system file picker (user chooses the location).
+  /// Returns true when written, false when the user cancelled.
+  Future<bool> exportTextFile(String fileName, String content) async {
+    final res = await _updaterChannel.invokeMethod<bool>(
+      'saveText',
+      {'name': fileName, 'content': content},
+    );
+    return res ?? false;
   }
 
   Future<void> updateAppearance(PrismAppearance next) async {
