@@ -33,6 +33,13 @@ object WidgetStore {
     fun isLoggedIn(context: Context): Boolean =
         readRoot(context)?.optBoolean("loggedIn", false) ?: false
 
+    /** In-app appearance the widgets follow: (themeMode, colorStyle). */
+    fun appearance(context: Context): Pair<String, String> {
+        val root = readRoot(context) ?: return Pair("system", "vivid")
+        val theme = root.optJSONObject("theme") ?: return Pair("system", "vivid")
+        return Pair(theme.optString("mode", "system"), theme.optString("style", "vivid"))
+    }
+
     fun dayCourses(context: Context, date: LocalDate): List<WidgetCourse> {
         val root = readRoot(context) ?: return emptyList()
         val days = root.optJSONObject("days") ?: return emptyList()

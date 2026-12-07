@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -34,8 +33,6 @@ class TodayWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private val BRAND = Color.rgb(0x00, 0x7A, 0xFF)
-        private val TEXT = Color.rgb(0x0F, 0x17, 0x2A)
         private const val ROW_H = 54
         private const val CHROME = 68
         private const val FOOTER_H = 38
@@ -58,6 +55,9 @@ class TodayWidget : AppWidgetProvider() {
         fun build(context: Context, reportedHeightDp: Int): RemoteViews {
             val maxHeightDp = if (reportedHeightDp > 0) maxOf(0, reportedHeightDp - LAUNCHER_RESERVE) else 0
             val views = RemoteViews(context.packageName, R.layout.widget_today)
+            // Theme follows the in-app appearance (themeMode + colorStyle
+            // from the widget snapshot); resolved once per build.
+            val pal = WidgetTheme.resolve(context)
             val loggedIn = WidgetStore.isLoggedIn(context)
             val today = LocalDate.now()
             val weekNames = arrayOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
@@ -115,10 +115,28 @@ class TodayWidget : AppWidgetProvider() {
                         if (item.teacher.isEmpty()) "" else " · ${item.teacher}"
                     row.setTextViewText(R.id.w_row_sub, sub)
                     row.setTextViewText(R.id.w_row_loc, item.location)
-                    row.setTextColor(R.id.w_row_name, if (i == highlight) BRAND else TEXT)
+                    row.tintBg(R.id.w_row_card, pal.cardTint)
+                    row.tintBg(R.id.w_row_time, pal.pillTint)
+                    row.setTextColor(R.id.w_row_time, pal.accentSoft)
+                    row.setTextColor(R.id.w_row_name, if (i == highlight) pal.accent else pal.title)
+                    row.setTextColor(R.id.w_row_sub, pal.meta)
+                    row.setTextColor(R.id.w_row_loc, pal.sub)
                     views.addView(R.id.w_today_rows, row)
                 }
             }
+
+            // Theme: frosted glass background + palette follows the in-app
+            // appearance (themeMode + colorStyle from the widget snapshot).
+            views.setInt(R.id.widget_today_root, "setBackgroundResource", pal.bgRes)
+            views.setTextColor(R.id.w_today_day_num, pal.accent)
+            views.setTextColor(R.id.w_today_date, pal.title)
+            views.setTextColor(R.id.w_today_subtitle, pal.meta)
+            views.setTextColor(R.id.w_today_badge, pal.accentSoft)
+            views.setTextColor(R.id.w_today_empty, pal.meta)
+            views.setTextColor(R.id.w_today_footer, pal.accentSoft)
+            views.tintBg(R.id.w_today_badge, pal.pillTint)
+            views.tintBg(R.id.w_today_footer, pal.pillTint)
+            views.tintBg(R.id.w_today_empty, pal.cardTint)
 
             val open = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

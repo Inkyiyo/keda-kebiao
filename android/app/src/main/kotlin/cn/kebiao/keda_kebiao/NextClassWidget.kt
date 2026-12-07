@@ -102,6 +102,23 @@ class NextClassWidget : AppWidgetProvider() {
             views.setViewVisibility(R.id.w_next_divider, if (hideBottom) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.w_next_strip, if (hideBottom) View.GONE else View.VISIBLE)
 
+            // Theme: frosted glass background + palette follows the in-app
+            // appearance (themeMode + colorStyle from the widget snapshot).
+            val pal = WidgetTheme.resolve(context)
+            views.setInt(R.id.widget_next_root, "setBackgroundResource", pal.bgRes)
+            views.setTextColor(R.id.w_next_label, pal.accent)
+            views.setTextColor(R.id.w_next_name, pal.title)
+            views.setTextColor(R.id.w_next_meta, pal.meta)
+            views.setTextColor(R.id.w_next_footer, pal.sub)
+            views.setTextColor(R.id.w_next_count, pal.pillSolidText)
+            views.setTextColor(R.id.w_next_sub, pal.accentSoft)
+            views.setTextColor(R.id.w_next_room_badge, pal.accentSoft)
+            views.setInt(R.id.w_next_divider, "setBackgroundColor", pal.divider)
+            views.tintBg(R.id.w_next_dot, pal.barTint)
+            views.tintBg(R.id.w_next_count, pal.pillSolid)
+            views.tintBg(R.id.w_next_sub, pal.pillTint)
+            views.tintBg(R.id.w_next_room_badge, pal.pillTint)
+
             val open = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }

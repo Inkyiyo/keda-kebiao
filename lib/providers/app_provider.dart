@@ -14,7 +14,7 @@ import '../core/schedule_engine.dart';
 import '../models/models.dart';
 
 const Color kAzureSeed = Color(0xFF007AFF);
-const String kAppVersion = '2.0.6';
+const String kAppVersion = '2.0.7';
 
 /// Version of the timetable parser that produced the cached weeks.
 /// Bump whenever the parser's weekday/date mapping changes, so old
@@ -372,6 +372,13 @@ class AppNotifier extends StateNotifier<AppState> {
         'loggedIn': state.loggedIn,
         'demo': state.demo,
         'week': state.currentWeek,
+        // Appearance the home widgets follow: themeMode (system/light/dark)
+        // + colorStyle (vivid/tinted/soft/monochrome). updateAppearance
+        // persists, which re-syncs the snapshot and refreshes the widgets.
+        'theme': {
+          'mode': state.appearance.themeMode.name,
+          'style': state.appearance.colorStyle.name,
+        },
         'reminders': (state.demo
                 ? state.reminders.copyWith(wakeEnabled: false, remindEnabled: false)
                 : state.reminders)

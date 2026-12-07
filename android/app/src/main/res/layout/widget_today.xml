@@ -40,6 +40,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/w_today_subtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="今日课表"
@@ -51,7 +52,7 @@
             android:id="@+id/w_today_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_pill_azure"
+            android:background="@drawable/widget_pill_white"
             android:paddingStart="10dp"
             android:paddingTop="4dp"
             android:paddingEnd="10dp"
@@ -75,7 +76,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:background="@drawable/widget_course_card"
+        android:background="@drawable/widget_card_white"
         android:gravity="center"
         android:padding="16dp"
         android:textColor="#64748B"
@@ -93,7 +94,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:background="@drawable/widget_pill_azure"
+        android:background="@drawable/widget_pill_white"
         android:ellipsize="end"
         android:maxLines="1"
         android:paddingStart="10dp"
